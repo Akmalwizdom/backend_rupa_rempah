@@ -44,7 +44,14 @@ $midtransServerKey = trim(
 $midtransApiBase = getenv('MIDTRANS_IS_PRODUCTION') === 'true'
     ? 'https://api.midtrans.com'
     : 'https://api.sandbox.midtrans.com';
-$appPublicUrl = rtrim(trim((string) getenv('APP_PUBLIC_URL')), '/');
+$appPublicUrl = trim((string) getenv('APP_PUBLIC_URL'));
+if ($appPublicUrl === '') {
+    $railwayDomain = trim((string) getenv('RAILWAY_PUBLIC_DOMAIN'));
+    if ($railwayDomain !== '') {
+        $appPublicUrl = 'https://' . $railwayDomain;
+    }
+}
+$appPublicUrl = rtrim($appPublicUrl, '/');
 $rajaOngkirApiKey = trim(
     (string) (getenv('RAJAONGKIR_API_KEY') ?: ($localSecrets['RAJAONGKIR_API_KEY'] ?? ''))
 );

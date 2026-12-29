@@ -1,6 +1,8 @@
 # Railway deployment
 
-Backend is PHP 8.4 + Apache + MySQL. Railway config and container files live in this directory. Configure the Railway service root directory as `backend`; Railway will detect `Dockerfile` and use `railway.json` for the health check.
+Backend is PHP 8.4 + Apache + MySQL. The Railway service builds from `Dockerfile`; `.railway/railway.ts` manages service configuration through the Railway CLI. Set the service root directory to `backend`.
+
+Run `npm install` before `railway config plan` or `railway config apply`; `package.json` provides the Railway IaC SDK. The IaC file leaves service variables unmanaged, so keep runtime variables and secrets in Railway.
 
 ## Railway services
 
@@ -18,7 +20,7 @@ Backend is PHP 8.4 + Apache + MySQL. Railway config and container files live in 
 | `DB_PASSWORD` | `${{MySQL.MYSQLPASSWORD}}` |
 | `PAYMENT_PROOF_DIR` | `/data/payment-proofs` |
 | `APP_ALLOWED_ORIGINS` | Exact HTTPS origin(s) for Flutter Web, comma-separated; omit if only native clients |
-| `APP_PUBLIC_URL` | `https://<api-public-domain>` |
+| `APP_PUBLIC_URL` | Optional custom public URL override; otherwise backend uses Railway's `RAILWAY_PUBLIC_DOMAIN` |
 | `MIDTRANS_SERVER_KEY` | Midtrans Sandbox server key until production activation |
 | `MIDTRANS_IS_PRODUCTION` | `false` until production activation |
 | `RAJAONGKIR_API_KEY` | Server-side RajaOngkir/Komerce key |
@@ -36,7 +38,7 @@ Create the first admin account from a Railway shell in the API service, where pr
 
 The public API health route is `/api/health.php`. Set Midtrans Dashboard's Payment Notification URL to `https://<api-public-domain>/api/midtrans.php?action=notification`. The endpoint verifies Midtrans `signature_key`, checks amount against the stored sale, and applies repeated notifications idempotently. Configure a separate notification URL for Sandbox and Production credentials.
 
-Keep `MIDTRANS_IS_PRODUCTION=false` while validating Sandbox. For live payments, first obtain Midtrans production activation and production Server Key, then set the production key and `MIDTRANS_IS_PRODUCTION=true` together. The RajaOngkir/Komerce key must also be valid for the intended account and service plan. ShopeePay's finish callback uses `APP_PUBLIC_URL`.
+Keep `MIDTRANS_IS_PRODUCTION=false` while validating Sandbox. For live payments, first obtain Midtrans production activation and production Server Key, then set the production key and `MIDTRANS_IS_PRODUCTION=true` together. The RajaOngkir/Komerce key must also be valid for the intended account and service plan. ShopeePay's finish callback uses `APP_PUBLIC_URL` when set, otherwise it builds the URL from Railway's `RAILWAY_PUBLIC_DOMAIN`.
 
 ## Flutter client
 

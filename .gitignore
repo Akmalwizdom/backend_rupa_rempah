@@ -4,3 +4,4 @@ api/local_secrets.php
 storage/payment-proofs/*
 !storage/payment-proofs/.htaccess
 *.log
+node_modules/

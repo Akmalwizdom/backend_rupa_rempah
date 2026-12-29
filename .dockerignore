@@ -2,5 +2,6 @@
 .gitignore
 api/local_secrets.php
 storage/
+node_modules/
 *.sql
 DEPLOYMENT.md
