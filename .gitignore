@@ -1,0 +1,6 @@
+api/local_secrets.php
+.env
+.env.*
+storage/payment-proofs/*
+!storage/payment-proofs/.htaccess
+*.log

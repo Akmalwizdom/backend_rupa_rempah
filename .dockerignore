@@ -1,0 +1,6 @@
+.git
+.gitignore
+api/local_secrets.php
+storage/
+*.sql
+DEPLOYMENT.md
