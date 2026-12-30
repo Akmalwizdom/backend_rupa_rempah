@@ -59,7 +59,8 @@ require_once __DIR__ . '/auth_helpers.php';
 $user = null;
 if (
     ($action === 'charge' && $_SERVER['REQUEST_METHOD'] === 'POST') ||
-    ($action === 'status' && $_SERVER['REQUEST_METHOD'] === 'GET')
+    ($action === 'status' && $_SERVER['REQUEST_METHOD'] === 'GET') ||
+    ($action === 'qr' && $_SERVER['REQUEST_METHOD'] === 'GET')
 ) {
     $user = requireUser($conn);
 }
@@ -538,9 +539,11 @@ if ($action === 'status' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         $transactionStatus = (string) ($statusBody['transaction_status'] ?? 'pending');
         $stmt = $conn->prepare(
             "UPDATE sales SET payment_status = ?
-             WHERE id = ? AND payment_status NOT IN ('manual_paid', 'proof_rejected')"
+             WHERE id = ?
+             AND payment_status NOT IN ('manual_paid', 'proof_rejected')
+             AND (payment_status NOT IN ('capture', 'settlement') OR ? IN ('refund', 'partial_refund'))"
         );
-        $stmt->bind_param('si', $transactionStatus, $saleId);
+        $stmt->bind_param('sis', $transactionStatus, $saleId, $transactionStatus);
         $stmt->execute();
         $stmt->close();
     }

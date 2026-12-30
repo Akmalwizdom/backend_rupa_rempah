@@ -64,20 +64,100 @@ if ($method === 'GET' && $action === 'list') {
     respondJson(200, ['data' => $sales]);
 }
 
+function calculateManualShipping(
+    int $destinationId,
+    string $courier,
+    string $service,
+    int $weight,
+    string $apiKey
+): int {
+    if (trim($apiKey) === '') {
+        throw new RuntimeException('RAJAONGKIR_API_KEY belum dikonfigurasi.');
+    }
+
+    $baseUrl = 'https://rajaongkir.komerce.id/api/v1';
+    $headers = ['key: ' . $apiKey, 'Accept: application/json'];
+
+    $ch = curl_init($baseUrl . '/destination/domestic-destination?search=57136&limit=10');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_HTTPHEADER => $headers,
+    ]);
+    $originBody = curl_exec($ch);
+    $originStatus = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    $originData = is_string($originBody) ? json_decode($originBody, true) : null;
+    $originId = $originData['data'][0]['id'] ?? null;
+    if ($originStatus !== 200 || !is_numeric($originId)) {
+        throw new RuntimeException('Lokasi asal pengiriman tidak dapat diverifikasi.');
+    }
+
+    $ch = curl_init($baseUrl . '/calculate/domestic-cost');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_POST => true,
+        CURLOPT_HTTPHEADER => [...$headers, 'Content-Type: application/x-www-form-urlencoded'],
+        CURLOPT_POSTFIELDS => http_build_query([
+            'origin' => (int) $originId,
+            'destination' => $destinationId,
+            'weight' => $weight,
+            'courier' => $courier,
+        ]),
+    ]);
+    $costBody = curl_exec($ch);
+    $costStatus = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    $costData = is_string($costBody) ? json_decode($costBody, true) : null;
+    if ($costStatus !== 200 || !is_array($costData['data'] ?? null)) {
+        throw new RuntimeException('Ongkos kirim tidak dapat diverifikasi.');
+    }
+
+    foreach ($costData['data'] as $option) {
+        if (
+            strtolower((string) ($option['code'] ?? '')) === $courier &&
+            strtolower(trim((string) ($option['service'] ?? ''))) === strtolower(trim($service)) &&
+            is_numeric($option['cost'] ?? null)
+        ) {
+            return (int) $option['cost'];
+        }
+    }
+
+    throw new RuntimeException('Layanan kurir yang dipilih sudah tidak tersedia.');
+}
+
 if ($method === 'POST' && $action === 'manual') {
     $input = requestBody();
     $orderId = trim((string) ($input['order_id'] ?? ''));
     $rawItems = $input['items'] ?? null;
     $shipping = is_array($input['shipping'] ?? null) ? $input['shipping'] : [];
-    $shippingCost = filter_var($shipping['cost'] ?? 0, FILTER_VALIDATE_INT);
-    $shippingService = mb_substr(trim((string) ($shipping['service'] ?? '')), 0, 80);
+    $destinationId = filter_var($shipping['destination_id'] ?? null, FILTER_VALIDATE_INT);
+    $courier = strtolower(trim((string) ($shipping['courier'] ?? '')));
+    $courierService = trim((string) ($shipping['service'] ?? ''));
+    $shippingService = mb_substr($courier !== '' ? strtoupper($courier) . ' ' . $courierService : $courierService, 0, 80);
     $shippingDestination = mb_substr(trim((string) ($shipping['destination'] ?? '')), 0, 255);
+    $supportedCouriers = ['jne', 'pos', 'tiki', 'jnt', 'sicepat'];
 
     if ($orderId === '' || strlen($orderId) > 50 || !is_array($rawItems) || count($rawItems) === 0) {
         respondJson(400, ['message' => 'Data pesanan transfer manual tidak lengkap.']);
     }
-    if ($shippingCost === false || $shippingCost < 0) {
-        respondJson(400, ['message' => 'Ongkos kirim tidak valid.']);
+    if (
+        $destinationId === false || $destinationId <= 0 ||
+        !in_array($courier, $supportedCouriers, true) ||
+        $courierService === '' || strlen($courierService) > 50 ||
+        $shippingDestination === ''
+    ) {
+        respondJson(400, ['message' => 'Data pengiriman tidak valid.']);
+    }
+
+    $stmt = $conn->prepare('SELECT id FROM sales WHERE order_id = ? LIMIT 1');
+    $stmt->bind_param('s', $orderId);
+    $stmt->execute();
+    $existingSale = $stmt->get_result()->fetch_column();
+    $stmt->close();
+    if ($existingSale) {
+        respondJson(409, ['message' => 'Order ID sudah digunakan. Mulai ulang pembayaran.']);
     }
 
     $requestedItems = [];
@@ -85,10 +165,13 @@ if ($method === 'POST' && $action === 'manual') {
         if (!is_array($item)) continue;
         $productId = filter_var($item['id'] ?? null, FILTER_VALIDATE_INT);
         $qty = filter_var($item['quantity'] ?? null, FILTER_VALIDATE_INT);
-        if (!$productId || $productId <= 0 || !$qty || $qty <= 0) {
+        if (!$productId || $productId <= 0 || !$qty || $qty <= 0 || $qty > 99) {
             respondJson(400, ['message' => 'Item pesanan tidak valid.']);
         }
         $requestedItems[$productId] = ($requestedItems[$productId] ?? 0) + $qty;
+        if ($requestedItems[$productId] > 99) {
+            respondJson(400, ['message' => 'Jumlah produk melebihi batas.']);
+        }
     }
     if (count($requestedItems) === 0) {
         respondJson(400, ['message' => 'Item pesanan kosong.']);
@@ -111,11 +194,30 @@ if ($method === 'POST' && $action === 'manual') {
     $stmt->close();
 
     $subtotal = 0;
+    $totalQuantity = 0;
     foreach ($requestedItems as $productId => $qty) {
         if (!isset($products[$productId])) {
             respondJson(404, ['message' => 'Salah satu produk tidak ditemukan.']);
         }
         $subtotal += $products[$productId]['price'] * $qty;
+        $totalQuantity += $qty;
+    }
+
+    $localSecretsPath = __DIR__ . '/local_secrets.php';
+    $localSecrets = is_file($localSecretsPath) ? require $localSecretsPath : [];
+    $rajaOngkirApiKey = trim(
+        (string) (getenv('RAJAONGKIR_API_KEY') ?: ($localSecrets['RAJAONGKIR_API_KEY'] ?? ''))
+    );
+    try {
+        $shippingCost = calculateManualShipping(
+            (int) $destinationId,
+            $courier,
+            $courierService,
+            min(30000, max(250, $totalQuantity * 250)),
+            $rajaOngkirApiKey
+        );
+    } catch (RuntimeException $error) {
+        respondJson(502, ['message' => $error->getMessage()]);
     }
     $total = $subtotal + $shippingCost;
 
@@ -196,16 +298,17 @@ if ($method === 'POST' && $action === 'proof') {
     }
 
     $stmt = $conn->prepare(
-        "SELECT id FROM sales WHERE id = ? AND user_id = ?
+        "SELECT id, proof_path FROM sales WHERE id = ? AND user_id = ?
          AND payment_status IN ('pending', 'proof_rejected') LIMIT 1"
     );
     $stmt->bind_param('ii', $saleId, $user['id']);
     $stmt->execute();
-    $exists = $stmt->get_result()->fetch_column();
+    $existing = $stmt->get_result()->fetch_assoc();
     $stmt->close();
-    if (!$exists) {
+    if (!$existing) {
         respondJson(404, ['message' => 'Transaksi tidak ditemukan atau tidak menunggu pembayaran.']);
     }
+    $oldProofFile = $existing['proof_path'] ?? null;
 
     $proofDirectory = getenv('PAYMENT_PROOF_DIR') ?: dirname(__DIR__) . '/storage/payment-proofs';
     if (!is_dir($proofDirectory) && !mkdir($proofDirectory, 0700, true) && !is_dir($proofDirectory)) {
@@ -229,6 +332,12 @@ if ($method === 'POST' && $action === 'proof') {
         respondJson(409, ['message' => 'Transaksi berubah saat bukti diunggah. Coba lagi.']);
     }
     $stmt->close();
+    if (is_string($oldProofFile) && $oldProofFile !== '' && basename($oldProofFile) === $oldProofFile) {
+        $oldPath = rtrim($proofDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $oldProofFile;
+        if (is_file($oldPath)) {
+            @unlink($oldPath);
+        }
+    }
     respondJson(201, ['status' => 'ok']);
 }
 

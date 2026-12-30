@@ -42,8 +42,9 @@ switch ($method) {
             http_response_code(201);
             echo json_encode(['status' => 'ok', 'id' => $conn->insert_id]);
         } else {
+            error_log('products API query failed: ' . $stmt->error);
             http_response_code(500);
-            echo json_encode(['status' => 'error', 'message' => $stmt->error]);
+            echo json_encode(['status' => 'error', 'message' => 'Operasi produk gagal diproses.']);
         }
         $stmt->close();
         break;
@@ -69,8 +70,9 @@ switch ($method) {
         if ($stmt->execute()) {
             echo json_encode(['status' => 'ok', 'affected' => $stmt->affected_rows]);
         } else {
+            error_log('products API query failed: ' . $stmt->error);
             http_response_code(500);
-            echo json_encode(['status' => 'error', 'message' => $stmt->error]);
+            echo json_encode(['status' => 'error', 'message' => 'Operasi produk gagal diproses.']);
         }
         $stmt->close();
         break;
@@ -89,8 +91,9 @@ switch ($method) {
         if ($stmt->execute()) {
             echo json_encode(['status' => 'ok', 'affected' => $stmt->affected_rows]);
         } else {
+            error_log('products API query failed: ' . $stmt->error);
             http_response_code(500);
-            echo json_encode(['status' => 'error', 'message' => $stmt->error]);
+            echo json_encode(['status' => 'error', 'message' => 'Operasi produk gagal diproses.']);
         }
         $stmt->close();
         break;

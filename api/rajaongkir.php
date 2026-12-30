@@ -2,7 +2,7 @@
 ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Accept, key');
+header('Access-Control-Allow-Headers: Content-Type, Accept, Authorization, key');
 
 $requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
 $allowedOrigins = array_filter(array_map(
@@ -34,6 +34,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
+
+require_once __DIR__ . '/auth_helpers.php';
+requireUser($conn);
 
 $localSecretsPath = __DIR__ . '/local_secrets.php';
 $localSecrets = is_file($localSecretsPath) ? require $localSecretsPath : [];
@@ -79,12 +82,13 @@ function forwardRequest(string $method, string $url, string $apiKey, array $post
     $curlError = curl_error($ch);
 
     if ($response === false) {
+        error_log('RajaOngkir proxy error: ' . $curlError);
         http_response_code(502);
         echo json_encode([
             'meta' => [
                 'code' => 502,
                 'status' => 'error',
-                'message' => 'Proxy error: ' . $curlError,
+                'message' => 'Layanan pengiriman tidak dapat dihubungi.',
             ],
             'data' => [],
         ]);
@@ -98,7 +102,7 @@ function forwardRequest(string $method, string $url, string $apiKey, array $post
 
 if ($action === 'destination') {
     $search = trim($_GET['search'] ?? '');
-    $limit = (int)($_GET['limit'] ?? 10);
+    $limit = min(50, max(1, (int)($_GET['limit'] ?? 10)));
     $url = $baseUrl . '/destination/domestic-destination?search=' . urlencode($search) . '&limit=' . $limit;
     forwardRequest('GET', $url, $apiKey);
 }

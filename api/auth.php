@@ -48,6 +48,27 @@ if ($method === 'POST' && $action === 'login') {
     $input = requestBody();
     $username = trim((string) ($input['username'] ?? ''));
     $password = (string) ($input['password'] ?? '');
+
+    $rateLimitKey = hash('sha256', ($_SERVER['REMOTE_ADDR'] ?? 'unknown') . '|' . strtolower($username));
+    $rateLimitFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'rupa_rempah_login_' . $rateLimitKey . '.json';
+    $now = time();
+    $windowSeconds = 300;
+    $maxAttempts = 5;
+    $attempts = [];
+    if (is_file($rateLimitFile)) {
+        $decoded = json_decode((string) file_get_contents($rateLimitFile), true);
+        if (is_array($decoded)) {
+            $attempts = array_values(array_filter(
+                $decoded,
+                static fn($ts) => is_int($ts) && ($now - $ts) < $windowSeconds
+            ));
+        }
+    }
+    if (count($attempts) >= $maxAttempts) {
+        header('Retry-After: ' . $windowSeconds);
+        respondJson(429, ['message' => 'Terlalu banyak percobaan masuk. Coba lagi dalam beberapa menit.']);
+    }
+
     $stmt = $conn->prepare(
         'SELECT id, full_name, username, email, role, provider, password_hash, is_active
          FROM users WHERE username = ? LIMIT 1'
@@ -62,7 +83,13 @@ if ($method === 'POST' && $action === 'login') {
         !$user['password_hash'] ||
         !password_verify($password, $user['password_hash'])
     ) {
+        $attempts[] = $now;
+        @file_put_contents($rateLimitFile, json_encode($attempts), LOCK_EX);
         respondJson(401, ['message' => 'Username atau password tidak sesuai.']);
+    }
+
+    if (is_file($rateLimitFile)) {
+        @unlink($rateLimitFile);
     }
 
     if (password_needs_rehash($user['password_hash'], PASSWORD_DEFAULT)) {
