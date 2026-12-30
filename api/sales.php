@@ -64,6 +64,117 @@ if ($method === 'GET' && $action === 'list') {
     respondJson(200, ['data' => $sales]);
 }
 
+if ($method === 'POST' && $action === 'manual') {
+    $input = requestBody();
+    $orderId = trim((string) ($input['order_id'] ?? ''));
+    $rawItems = $input['items'] ?? null;
+    $shipping = is_array($input['shipping'] ?? null) ? $input['shipping'] : [];
+    $shippingCost = filter_var($shipping['cost'] ?? 0, FILTER_VALIDATE_INT);
+    $shippingService = mb_substr(trim((string) ($shipping['service'] ?? '')), 0, 80);
+    $shippingDestination = mb_substr(trim((string) ($shipping['destination'] ?? '')), 0, 255);
+
+    if ($orderId === '' || strlen($orderId) > 50 || !is_array($rawItems) || count($rawItems) === 0) {
+        respondJson(400, ['message' => 'Data pesanan transfer manual tidak lengkap.']);
+    }
+    if ($shippingCost === false || $shippingCost < 0) {
+        respondJson(400, ['message' => 'Ongkos kirim tidak valid.']);
+    }
+
+    $requestedItems = [];
+    foreach ($rawItems as $item) {
+        if (!is_array($item)) continue;
+        $productId = filter_var($item['id'] ?? null, FILTER_VALIDATE_INT);
+        $qty = filter_var($item['quantity'] ?? null, FILTER_VALIDATE_INT);
+        if (!$productId || $productId <= 0 || !$qty || $qty <= 0) {
+            respondJson(400, ['message' => 'Item pesanan tidak valid.']);
+        }
+        $requestedItems[$productId] = ($requestedItems[$productId] ?? 0) + $qty;
+    }
+    if (count($requestedItems) === 0) {
+        respondJson(400, ['message' => 'Item pesanan kosong.']);
+    }
+
+    $ids = array_keys($requestedItems);
+    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+    $types = str_repeat('i', count($ids));
+    $stmt = $conn->prepare("SELECT id, name, price FROM products WHERE id IN ($placeholders)");
+    $stmt->bind_param($types, ...$ids);
+    $stmt->execute();
+    $res = $stmt->get_result();
+    $products = [];
+    while ($row = $res->fetch_assoc()) {
+        $products[(int) $row['id']] = [
+            'name' => (string) $row['name'],
+            'price' => (int) $row['price'],
+        ];
+    }
+    $stmt->close();
+
+    $subtotal = 0;
+    foreach ($requestedItems as $productId => $qty) {
+        if (!isset($products[$productId])) {
+            respondJson(404, ['message' => 'Salah satu produk tidak ditemukan.']);
+        }
+        $subtotal += $products[$productId]['price'] * $qty;
+    }
+    $total = $subtotal + $shippingCost;
+
+    $conn->begin_transaction();
+    try {
+        $paymentMethod = 'manual_transfer';
+        $paymentStatus = 'pending';
+        $userId = (int) $user['id'];
+        $stmt = $conn->prepare(
+            'INSERT INTO sales
+             (order_id, user_id, subtotal, shipping_cost, total, payment_method,
+              payment_status, shipping_service, shipping_destination)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->bind_param(
+            'siiiissss',
+            $orderId,
+            $userId,
+            $subtotal,
+            $shippingCost,
+            $total,
+            $paymentMethod,
+            $paymentStatus,
+            $shippingService,
+            $shippingDestination
+        );
+        $stmt->execute();
+        $saleId = (int) $conn->insert_id;
+        $stmt->close();
+
+        $stmt = $conn->prepare(
+            'INSERT INTO sale_items (sale_id, product_id, product_name, unit_price, quantity)
+             VALUES (?, ?, ?, ?, ?)'
+        );
+        foreach ($requestedItems as $productId => $qty) {
+            $name = $products[$productId]['name'];
+            $price = $products[$productId]['price'];
+            $stmt->bind_param('iisii', $saleId, $productId, $name, $price, $qty);
+            $stmt->execute();
+        }
+        $stmt->close();
+        $conn->commit();
+    } catch (Throwable $error) {
+        $conn->rollback();
+        respondJson(500, ['message' => 'Gagal membuat pesanan transfer manual.']);
+    }
+
+    respondJson(201, [
+        'status' => 'ok',
+        'sale_id' => $saleId,
+        'order_id' => $orderId,
+        'subtotal' => $subtotal,
+        'shipping_cost' => $shippingCost,
+        'total' => $total,
+        'payment_method' => 'manual_transfer',
+        'payment_status' => 'pending',
+    ]);
+}
+
 if ($method === 'POST' && $action === 'proof') {
     $saleId = filter_var($_POST['sale_id'] ?? null, FILTER_VALIDATE_INT);
     $file = $_FILES['proof'] ?? null;
