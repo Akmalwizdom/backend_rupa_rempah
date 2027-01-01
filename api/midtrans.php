@@ -455,13 +455,14 @@ if ($action === 'finish') {
         }
     }
     $safeOrderId = htmlspecialchars($orderId, ENT_QUOTES, 'UTF-8');
-    $title = $paid ? 'Pembayaran terkonfirmasi' : 'Pembayaran belum terkonfirmasi';
+    $title = $paid ? 'Pembayaran terkonfirmasi' : 'Pembayaran sedang diproses';
     $message = $paid
         ? 'Transaksi Rupa Rempah sudah diterima.'
-        : 'Status pembayaran belum dapat dipastikan. Periksa kembali di aplikasi Rupa Rempah.';
-    echo "<!doctype html><html lang='id'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>{$title}</title></head><body><main><h1>{$title}</h1><p>{$message}</p>" .
-        ($safeOrderId !== '' ? "<p>Order ID: {$safeOrderId}</p>" : '') .
-        "<p>Kembali ke aplikasi Rupa Rempah.</p></main></body></html>";
+        : 'Sistem sedang memverifikasi pembayaran kamu. Halaman ini akan memuat ulang otomatis dalam beberapa detik, atau kembali ke aplikasi Rupa Rempah untuk cek status.';
+    $refreshMeta = $paid ? '' : "<meta http-equiv='refresh' content='3'>";
+    echo "<!doctype html><html lang='id'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>{$refreshMeta}<title>{$title}</title></head><body style='font-family:sans-serif;padding:24px;text-align:center'><main><h1>{$title}</h1><p>{$message}</p>" .
+        ($safeOrderId !== '' ? "<p><strong>Order ID:</strong> {$safeOrderId}</p>" : '') .
+        "<p>Silakan kembali ke aplikasi Rupa Rempah.</p></main></body></html>";
     exit;
 }
 
